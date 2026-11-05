@@ -264,18 +264,6 @@ if (!WUZZPAY_API_KEY || !WUZZPAY_MERCHANT_ID) {
   console.log('WuzzPay payment gateway disabled — set WUZZPAY_API_KEY/WUZZPAY_MERCHANT_ID to enable.');
 }
 
-// TEMPORARY internal testing gate (owner-requested, 2026-08-19): most WuzzPay
-// channels are still broken or unprovisioned on their side (only 6/8 VA banks
-// work, QRIS/e-wallet fail entirely - see live sandbox testing notes), so the
-// real gateway flow must stay invisible to actual customers while it's being
-// validated in production. An order only gets the real flow if the customer
-// typed this exact string as their full name - anyone else transparently
-// falls back to the legacy manual QRIS-mock/WhatsApp flow, both here (the
-// charge route below refuses to activate) and client-side (OrderConfirmationPage.tsx).
-// Remove this gate once the channel provisioning issues are resolved and the
-// feature is ready for a real rollout.
-const PAYMENT_GATEWAY_TEST_TRIGGER_NAME = 'TESTING_PAYMENT';
-
 // Thrown by wuzzpayRequest on a non-2xx response - carries the real HTTP
 // status and WuzzPay's own error code so callers can distinguish failure
 // types (e.g. a permanently-stuck reference vs. a transient hiccup) without
@@ -2164,10 +2152,6 @@ app.post('/api/orders/confirm/:token/charge', asyncHandler(async (req, res) => {
     const orders = await readOrders();
     const order = orders.find((o: Order) => o.confirmationToken && o.confirmationToken === token);
     if (!order) return { kind: 'not-found' as const };
-    // Testing gate (see PAYMENT_GATEWAY_TEST_TRIGGER_NAME above) - responds
-    // identically to "gateway not configured" so a non-test order can't
-    // distinguish "feature hidden" from "feature doesn't exist yet".
-    if (order.customerName !== PAYMENT_GATEWAY_TEST_TRIGGER_NAME) return { kind: 'not-configured' as const };
     // Only a still-Pending order can be charged - not Expired. Allowing a
     // fresh charge into an expired order could let a customer pay for stock
     // the system may have since re-allocated; a payment that was already
@@ -2225,7 +2209,6 @@ app.post('/api/orders/confirm/:token/charge', asyncHandler(async (req, res) => {
   });
 
   if (precheck.kind === 'not-found') return res.status(404).json({ error: 'Pesanan tidak ditemukan.' });
-  if (precheck.kind === 'not-configured') return res.status(503).json({ error: 'Payment gateway belum dikonfigurasi.' });
   if (precheck.kind === 'not-chargeable') return res.status(400).json({ error: 'Pesanan ini sudah tidak bisa dibuatkan pembayaran baru.' });
   if (precheck.kind === 'already-live') {
     return res.json({ wuzzpayAttempts: precheck.attempts });
@@ -2389,12 +2372,9 @@ app.post('/api/orders/confirm/:token/charge', asyncHandler(async (req, res) => {
 // payment-confirmation step, unchanged - staff still confirm once cash is
 // physically received, exactly as they already do for every other order.
 //
-// Deliberately NOT gated behind PAYMENT_GATEWAY_TEST_TRIGGER_NAME, unlike
-// /charge - owner decision (2026-08-20): the real gateway page now replaces
-// the legacy fake-QRIS page for every customer, with the online methods
-// (qris/va/emoney) visibly disabled client-side unless the order matches the
-// test trigger name, but cash stays usable for everyone since it never
-// touches WuzzPay at all and carries none of the channel-provisioning risk.
+// The real gateway page replaces the legacy fake-QRIS page for every
+// customer; cash stays usable for everyone since it never touches WuzzPay at
+// all and carries none of the channel-provisioning risk.
 app.post('/api/orders/confirm/:token/cash', asyncHandler(async (req, res) => {
   const { token } = req.params;
   // Narrow readOrders/writeOrders, not the full readDB/writeDB - this only

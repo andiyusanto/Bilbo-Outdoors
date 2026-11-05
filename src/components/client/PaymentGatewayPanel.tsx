@@ -366,16 +366,7 @@ function LogoSelect({ options, logos, value, onChange, disabledCodes, placeholde
 }
 
 export default function PaymentGatewayPanel({ order, token, onSettled, pendingExpiryHours, paymentChannels }: PaymentGatewayPanelProps) {
-  // TEMPORARY internal testing gate (owner-requested, mirrors
-  // PAYMENT_GATEWAY_TEST_TRIGGER_NAME server-side in server.ts's /charge
-  // route): most WuzzPay channels are still broken/unprovisioned, so the
-  // online methods stay disabled for real customers until the order's full
-  // name is exactly this trigger string. Cash-on-pickup is deliberately
-  // exempt (see the /cash route's comment) since it never touches WuzzPay.
-  // Client-side disabling is a UX courtesy, not the real security boundary -
-  // /charge independently re-checks this server-side regardless.
-  const isTestOrder = order.customerName === 'TESTING_PAYMENT';
-  const [methodTab, setMethodTab] = useState<MethodTab>(isTestOrder ? 'qris' : 'cash');
+  const [methodTab, setMethodTab] = useState<MethodTab>('cash');
   const [selectedBank, setSelectedBank] = useState(BANK_OPTIONS[0].code);
   const [selectedWallet, setSelectedWallet] = useState(WALLET_OPTIONS[0].code);
   // Owner's Syarat & Ketentuan allows a minimum 50% DP - online payment only
@@ -642,13 +633,13 @@ export default function PaymentGatewayPanel({ order, token, onSettled, pendingEx
               // /charge hard-rejects a disabled channel server-side
               // regardless of this UI state.
               const channelOff = paymentChannels ? paymentChannels[m] === false : false;
-              const isDisabled = channelOff || (m !== 'cash' && !isTestOrder);
+              const isDisabled = channelOff;
               return (
                 <button
                   key={m}
                   type="button"
                   disabled={isDisabled}
-                  title={isDisabled ? (channelOff ? 'Metode ini sedang tidak tersedia' : 'Metode ini akan segera tersedia') : undefined}
+                  title={isDisabled ? 'Metode ini sedang tidak tersedia' : undefined}
                   onClick={() => { setMethodTab(m); setChargeError(''); setCashError(''); }}
                   className={`py-2.5 text-[11px] font-black uppercase tracking-wider border-2 border-black rounded-none ${
                     isDisabled
@@ -661,12 +652,6 @@ export default function PaymentGatewayPanel({ order, token, onSettled, pendingEx
               );
             })}
           </div>
-          {!isTestOrder && (
-            <p className="text-[10px] text-zinc-400 font-semibold normal-case text-center">
-              QRIS, Transfer Bank, dan E-Wallet akan segera tersedia. Untuk saat ini, silakan pilih Bayar Tunai.
-            </p>
-          )}
-
           {methodTab === 'va' && (
             <LogoSelect
               options={BANK_OPTIONS}

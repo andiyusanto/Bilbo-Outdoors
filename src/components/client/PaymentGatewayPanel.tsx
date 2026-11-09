@@ -288,7 +288,7 @@ function PaymentInstructionDisplay({ instruction }: { instruction: Record<string
         </a>
       ) : (
         <div className="space-y-1.5">
-          {Object.entries(instruction).filter(([k]) => k !== 'method').map(([key, value]) => (
+          {Object.entries(instruction).filter(([k, v]) => k !== 'method' && k !== 'provider_response' && typeof v !== 'object').map(([key, value]) => (
             <div key={key} className="flex justify-between text-[11px] font-bold uppercase">
               <span className="text-zinc-500">{key}</span>
               <span className="text-black font-mono">{String(value)}</span>

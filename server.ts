@@ -15,6 +15,7 @@ import { initPostgresPool, seedPostgresIfEmpty, readDBPostgres, writeDBPostgres,
 import { calculateRentalCost, calculateLegacyRentalCost, getAmountPaid, getRemainingBalance, getPenaltyTotal } from './src/pricing';
 import { hashPassword, verifyPassword, generateSessionToken } from './src/auth';
 import { formatDateLabel, getTodayDateString } from './src/lib/date';
+import { getBankName, getWalletName } from './src/lib/paymentChannels';
 
 // Several outbound calls this server makes (Telegram, WuzzPay, Supabase
 // Storage/pooler) target dual-stack hosts. Node's Happy Eyeballs
@@ -477,9 +478,9 @@ async function pollAndSettleOrderAttempts(lookupOrder: () => Promise<Order | nul
 // 2026-08-20 lock-contention incident: a slow outbound call held inside the
 // lock starved every other write route app-wide for as long as it took).
 async function sendTelegramPaymentNotification(order: Order): Promise<void> {
-  const methodLabel = order.paymentMethod === 'va' ? `Virtual Account${order.paymentChannel ? ` (${order.paymentChannel})` : ''}`
+  const methodLabel = order.paymentMethod === 'va' ? `Virtual Account${order.paymentChannel ? ` (${getBankName(order.paymentChannel) ?? order.paymentChannel})` : ''}`
     : order.paymentMethod === 'qris' ? 'QRIS'
-    : order.paymentMethod === 'emoney' ? `E-Wallet${order.paymentChannel ? ` (${order.paymentChannel})` : ''}`
+    : order.paymentMethod === 'emoney' ? `E-Wallet${order.paymentChannel ? ` (${getWalletName(order.paymentChannel) ?? order.paymentChannel})` : ''}`
     : order.paymentMethod ?? 'WuzzPay';
   const text = `Pembayaran diterima!\n\nID Pesanan: ${order.id}\nNama: ${order.customerName}\nWhatsApp: ${order.customerWhatsApp}\nMetode: ${methodLabel}\nTotal: Rp ${order.totalPrice.toLocaleString('id-ID')}\n\nLink Konfirmasi: ${SITE_URL}/pesanan/${order.confirmationToken}`;
   await sendTelegramMessage(text);

@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { Product, Order, OrderItem, StoreSettings, AppUser, JobPriceListItem, JobEntry } from '../src/types';
+import { Product, Order, OrderItem, OrderStatus, StoreSettings, AppUser, JobPriceListItem, JobEntry, PenaltyEntry } from '../src/types';
 import { defaultProducts } from './defaultProducts';
 import { defaultSettings } from './defaultSettings';
 import { defaultUsers } from './defaultUsers';
@@ -483,6 +483,92 @@ export async function readOrdersOverlappingPostgres(startDateStr: string, endDat
     itemsByOrderId.set(itemRow.order_id, list);
   }
   return ordersRes.rows.map((row) => rowToOrder(row, itemsByOrderId.get(row.id) || []));
+}
+
+// Narrow, READ-ONLY fetch for the admin panel's 60s orders poll
+// (useAdminData.ts) - added 2026-12-12 after a full readOrdersPostgres() on
+// that poll turned out to be the dominant remaining cause of a Supabase
+// egress spike (5.45GB used against the 5GB free-tier allowance): every open
+// admin tab was re-downloading the store's ENTIRE order history once a
+// minute, and that cost scales with total order count, which has grown
+// since online payment opened to all customers (2026-11-05).
+//
+// SAFE SUPERSET, same philosophy as readOrdersOverlappingPostgres above:
+// every order that's still "live" (not Completed/Expired) is ALWAYS
+// included, regardless of age - this can never hide something a staff
+// member still needs to act on. Only orders that are BOTH closed AND older
+// than cutoffDays are excluded. returned_at is a varchar ISO-string column
+// (confirmed type, see readOrdersOverlappingPostgres's comment) hence the
+// LEFT(..., 10) date-prefix compare; created_at is a native timestamp
+// column, compared directly in SQL - no JS-side timezone math needed here,
+// unlike the DATE-oid quirk documented in CLAUDE.md (that's specific to the
+// `date` type, not `timestamp`).
+//
+// The caller MUST NOT run expireStaleOrders()/writeOrders() against this
+// result - writeOrdersPostgres prunes any order id NOT present in what it's
+// given, so writing back this deliberately-scoped subset would delete every
+// order outside the window. Same constraint readOrdersOverlappingPostgres
+// already documents; expiry is swept elsewhere (GET /api/orders, GET
+// /api/orders/confirm/:token, POST /api/orders, PUT .../edit).
+//
+// The caller is also expected to MERGE this into existing client state by
+// id, never replace it wholesale - see fetchActiveOrders in useAdminData.ts.
+export async function readActiveOrdersPostgres(cutoffDays = 7): Promise<Order[]> {
+  const cutoffDate = new Date(Date.now() - cutoffDays * 86400000);
+  const cutoffDateStr = cutoffDate.toISOString().split('T')[0];
+
+  const ordersRes = await pool.query(
+    `SELECT ${ORDER_COLUMNS_NO_PHOTO} FROM orders
+     WHERE status NOT IN ('Item Returned/Completed', 'Expired')
+        OR (status = 'Item Returned/Completed' AND returned_at IS NOT NULL
+            AND LEFT(returned_at, 10) >= $1)
+        OR (status = 'Expired' AND created_at >= $2)
+     ORDER BY created_at DESC`,
+    [cutoffDateStr, cutoffDate]
+  );
+  if (ordersRes.rows.length === 0) return [];
+  const orderIds = ordersRes.rows.map((r) => r.id);
+  const itemsRes = await pool.query('SELECT * FROM order_items WHERE order_id = ANY($1::varchar[])', [orderIds]);
+  const itemsByOrderId = new Map<string, OrderItem[]>();
+  for (const itemRow of itemsRes.rows) {
+    const list = itemsByOrderId.get(itemRow.order_id) || [];
+    list.push(rowToOrderItem(itemRow));
+    itemsByOrderId.set(itemRow.order_id, list);
+  }
+  return ordersRes.rows.map((row) => rowToOrder(row, itemsByOrderId.get(row.id) || []));
+}
+
+// Narrow fetch for GET /api/stats (2026-12-12, same egress push as
+// readActiveOrdersPostgres above) - that route only ever reads
+// status/amountPaid/totalPrice/lateFee/penalties/endDate (see
+// getAmountPaid/getRemainingBalance in src/pricing.ts and the dueTodayCount
+// filter in server.ts), never order.items - yet it was going through the
+// full readOrders(), paying for every order_items row on every call
+// (including after EVERY order mutation, via useAdminData.ts's fetchStats).
+// No order_items join at all here, deliberately. Returns plain rows, not
+// Order[] - this is intentionally not a general-purpose reader, just enough
+// shape for that one route's arithmetic.
+export type OrderStatsRow = {
+  status: OrderStatus;
+  amountPaid?: number;
+  totalPrice: number;
+  lateFee?: number;
+  penalties: PenaltyEntry[];
+  endDate: string;
+};
+
+export async function readOrderStatsPostgres(): Promise<OrderStatsRow[]> {
+  const res = await pool.query(
+    'SELECT status, amount_paid, total_price, late_fee, penalties, end_date FROM orders'
+  );
+  return res.rows.map((row) => ({
+    status: row.status,
+    amountPaid: row.amount_paid ?? undefined,
+    totalPrice: row.total_price,
+    lateFee: row.late_fee ?? undefined,
+    penalties: row.penalties ?? [],
+    endDate: row.end_date,
+  }));
 }
 
 // Narrow fetch for the one place that needs the real photo (GET

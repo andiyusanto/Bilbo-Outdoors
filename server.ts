@@ -11,7 +11,7 @@ import { defaultProducts } from './db/defaultProducts';
 import { defaultSettings } from './db/defaultSettings';
 import { defaultUsers } from './db/defaultUsers';
 import { defaultJobPriceList } from './db/defaultJobPriceList';
-import { initPostgresPool, seedPostgresIfEmpty, readDBPostgres, writeDBPostgres, findUserByUsernamePostgres, findUserBySessionTokenPostgres, findUserByIdPostgres, updateUserAuthFieldsPostgres, readProductsPostgres, readOrdersPostgres, readOrderByIdPostgres, readOrderByTokenPostgres, readOrdersOverlappingPostgres, readSettingsPostgres, readUsersPostgres, readJobPriceListPostgres, readJobEntriesPostgres, writeOrdersPostgres, readOrderPhotoPostgres, updateOrderPersonalPhotoPostgres } from './db/postgres';
+import { initPostgresPool, seedPostgresIfEmpty, readDBPostgres, writeDBPostgres, findUserByUsernamePostgres, findUserBySessionTokenPostgres, findUserByIdPostgres, updateUserAuthFieldsPostgres, readProductsPostgres, readOrdersPostgres, readOrderByIdPostgres, readOrderByTokenPostgres, readOrdersOverlappingPostgres, readActiveOrdersPostgres, readOrderStatsPostgres, OrderStatsRow, readSettingsPostgres, readUsersPostgres, readJobPriceListPostgres, readJobEntriesPostgres, writeOrdersPostgres, readOrderPhotoPostgres, updateOrderPersonalPhotoPostgres } from './db/postgres';
 import { calculateRentalCost, calculateLegacyRentalCost, getAmountPaid, getRemainingBalance, getPenaltyTotal } from './src/pricing';
 import { hashPassword, verifyPassword, generateSessionToken } from './src/auth';
 import { formatDateLabel, getTodayDateString } from './src/lib/date';
@@ -572,6 +572,18 @@ let readOrderByToken: (token: string) => Promise<Order | null>;
 // readOrders() - calculateAllocatedStock's own exact per-item logic
 // re-filters regardless of what it's handed, so this is correct either way.
 let readOrdersOverlapping: (startDateStr: string, endDateStr: string, maxReadinessDays: number, excludeOrderId?: string) => Promise<Order[]>;
+// Narrow, READ-ONLY fetch for the admin panel's 60s orders poll (2026-12-12) -
+// see readActiveOrdersPostgres's own comment in db/postgres.ts for the full
+// safe-superset design. NEVER pass this into writeOrders() - same pruning
+// hazard as readOrderById/readOrderByToken/readOrdersOverlapping above, and
+// the caller must merge this into existing client state by id, never
+// replace it wholesale (see fetchActiveOrders, useAdminData.ts).
+let readActiveOrders: (cutoffDays?: number) => Promise<Order[]>;
+// Narrow, READ-ONLY fetch for GET /api/stats (2026-12-12) - see
+// readOrderStatsPostgres's comment in db/postgres.ts. Deliberately not an
+// Order[] - no items, no write path exists for this shape, so there's no
+// pruning hazard to document here unlike the readers above.
+let readOrderStats: () => Promise<OrderStatsRow[]>;
 let readJobPriceList: () => Promise<JobPriceListItem[]>;
 let readJobEntries: () => Promise<JobEntry[]>;
 let readSettings: () => Promise<StoreSettings>;
@@ -637,6 +649,8 @@ async function initDatabase(): Promise<void> {
     readOrderById = readOrderByIdPostgres;
     readOrderByToken = readOrderByTokenPostgres;
     readOrdersOverlapping = readOrdersOverlappingPostgres;
+    readActiveOrders = readActiveOrdersPostgres;
+    readOrderStats = readOrderStatsPostgres;
     readJobPriceList = readJobPriceListPostgres;
     readJobEntries = readJobEntriesPostgres;
     readSettings = readSettingsPostgres;
@@ -711,6 +725,23 @@ async function initDatabase(): Promise<void> {
     readOrderById = async (id: string) => (await readDB()).orders.find((o: Order) => o.id === id) ?? null;
     readOrderByToken = async (token: string) => (await readDB()).orders.find((o: Order) => o.confirmationToken === token) ?? null;
     readOrdersOverlapping = async () => (await readDB()).orders;
+    readActiveOrders = async (cutoffDays = 7) => {
+      const cutoffDate = new Date(Date.now() - cutoffDays * 86400000);
+      const cutoffDateStr = cutoffDate.toISOString().split('T')[0];
+      return (await readDB()).orders.filter((o: Order) => {
+        if (o.status !== 'Item Returned/Completed' && o.status !== 'Expired') return true;
+        if (o.status === 'Item Returned/Completed') return !!o.returnedAt && o.returnedAt.slice(0, 10) >= cutoffDateStr;
+        return new Date(o.createdAt) >= cutoffDate;
+      });
+    };
+    readOrderStats = async () => (await readDB()).orders.map((o: Order) => ({
+      status: o.status,
+      amountPaid: o.amountPaid,
+      totalPrice: o.totalPrice,
+      lateFee: o.lateFee,
+      penalties: o.penalties || [],
+      endDate: o.endDate,
+    }));
     readJobPriceList = async () => (await readDB()).jobPriceList;
     readJobEntries = async () => (await readDB()).jobEntries;
     readSettings = async () => (await readDB()).settings;
@@ -1487,10 +1518,12 @@ app.post('/api/orders', asyncHandler(async (req, res) => {
 // Get Order Confirmation (Public, by unguessable token - NOT by order.id)
 app.get('/api/orders/confirm/:token', asyncHandler(async (req, res) => {
   const { token } = req.params;
-  // Narrow readOrders, not the full readDB - public route, hit on every
-  // order-confirmation page load/reload/poll.
-  const orders = await readOrders();
-  const order = orders.find((o: Order) => o.confirmationToken && o.confirmationToken === token);
+  // readOrderByToken, not readOrders - this is a public route hit on every
+  // order-confirmation page load/reload, and readOrders() itself is a full
+  // orders-table scan in Postgres mode (see readOrdersPostgres). The 5s
+  // payment-status poll right below already uses this same narrow reader;
+  // this route was missed in that pass even though the reader already existed.
+  const order = await readOrderByToken(token);
 
   if (!order) {
     return res.status(404).json({ error: 'Pesanan tidak ditemukan.' });
@@ -1516,6 +1549,25 @@ app.get('/api/orders', authenticateUser, asyncHandler(async (req, res) => {
     });
     res.json(orderList);
   });
+}));
+
+// Admin: narrow poll target for the 60s auto-refresh (useAdminData.ts's
+// fetchActiveOrders) - added 2026-12-12 to cut Supabase Shared Pooler
+// Egress, which the full GET /api/orders above was dominating via its
+// unbounded orders+order_items scan on every tick. readActiveOrders() is a
+// safe superset (every non-terminal order, plus terminal orders closed only
+// recently) - it is NOT the full order history, so the client must merge
+// this into its existing orders state by id rather than replace it, or
+// older orders would appear to vanish from Manajemen Order/Overview. For
+// the same reason this route must never run expireStaleOrders/writeOrders
+// against this result - that would prune every order outside the scope.
+app.get('/api/orders/active', authenticateUser, asyncHandler(async (req, res) => {
+  const orders = await readActiveOrders();
+  const orderList: OrderListItem[] = orders.map((o: Order) => {
+    const { personalPhotoBase64, personalPhotoStoragePath, ...rest } = o;
+    return rest;
+  });
+  res.json(orderList);
 }));
 
 // Admin: Get a single order in full (including personalPhotoBase64) - used
@@ -2568,12 +2620,19 @@ app.put('/api/settings', authenticateUser, requireOwner, asyncHandler(async (req
 }));
 
 // Admin: Get Dashboard Stats
+// Reads via readOrderStats(), not readOrders() - this route's four numbers
+// (checked against src/pricing.ts's getAmountPaid/getRemainingBalance and
+// the dueTodayCount filter below) never touch order.items, so the full
+// readOrders() + order_items join was pure egress waste (see
+// readOrderStatsPostgres's comment). Also deliberately skips the
+// expireStaleOrders sweep that the old version ran here: every one of these
+// four numbers treats 'Pending' and 'Expired' identically (both excluded),
+// so whether a stale order has already flipped from one to the other can
+// never change this route's output - the sweep was dead weight here, and
+// still runs plenty often elsewhere (GET /api/orders, GET /api/orders/active).
 app.get('/api/stats', authenticateUser, requireOwner, asyncHandler(async (req, res) => {
   await withDbLock(async () => {
-    const [orders, settings] = await Promise.all([readOrders(), readSettings()]);
-    if (expireStaleOrders(orders, settings.pendingExpiryHours)) {
-      await writeOrders(orders);
-    }
+    const orders = await readOrderStats();
 
     const todayStr = getTodayDateString();
 

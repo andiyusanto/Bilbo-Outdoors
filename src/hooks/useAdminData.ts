@@ -101,6 +101,30 @@ export function useAdminData({ isLoggedIn, token, role, onUnauthorized }: UseAdm
   // cheaper than the old "refetch everything on every admin write" pattern.
   const fetchOrders = async () => fetchResource<OrderListItem[]>('/api/orders', setOrders, 'Failed to fetch orders');
 
+  // Fast-poll target for ORDERS_POLL_INTERVAL_MS below (2026-12-12) - hits
+  // GET /api/orders/active, a narrow superset (non-terminal orders + recently
+  // closed ones) instead of fetchOrders' full unbounded read, to cut Supabase
+  // egress on this 60s tick. Must merge by id rather than setOrders(data)
+  // directly: the response is not the full order history, so replacing state
+  // would make older closed orders disappear from Manajemen Order/Overview
+  // until the next 15-min fetchAdminData() reconciliation.
+  const fetchActiveOrders = async () => {
+    try {
+      const res = await fetch('/api/orders/active', { headers: authHeaders(token) });
+      const data: OrderListItem[] = await parseJsonOrThrow(res, 'Failed to fetch active orders');
+      setOrders((prev) => {
+        const merged = new Map<string, OrderListItem>(prev.map((o) => [o.id, o]));
+        for (const o of data) merged.set(o.id, o);
+        return Array.from(merged.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      });
+    } catch (err: any) {
+      console.error(err);
+      if (err.message.includes('Unauthorized')) {
+        onUnauthorized();
+      }
+    }
+  };
+
   const fetchProducts = async () => fetchResource<Product[]>('/api/products', setProducts, 'Failed to fetch products', { auth: false });
 
   const fetchJobPriceList = async () => fetchResource<JobPriceListItem[]>('/api/job-prices', setJobPriceList, 'Failed to fetch job prices');
@@ -160,7 +184,7 @@ export function useAdminData({ isLoggedIn, token, role, onUnauthorized }: UseAdm
   const ORDERS_POLL_INTERVAL_MS = 60000;
   useEffect(() => {
     if (!isLoggedIn || !token) return;
-    const interval = setInterval(fetchOrders, ORDERS_POLL_INTERVAL_MS);
+    const interval = setInterval(fetchActiveOrders, ORDERS_POLL_INTERVAL_MS);
     return () => clearInterval(interval);
   }, [isLoggedIn, token]);
 

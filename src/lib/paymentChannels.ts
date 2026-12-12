@@ -74,27 +74,25 @@ export function getQrisFeeLabel(amount: number): string {
   return `Rp ${Math.round(amount * 0.007).toLocaleString('id-ID')} (0,7%)`;
 }
 
-// E-wallet admin fee by provider, exact percentage of amount (WuzzPay rate
-// card, 2026-10-27) - channel itself is still disabled (see BANK_OPTIONS'
-// emoney-equivalent gate in PaymentGatewayPanel/server.ts), kept here for
-// when it's re-enabled.
+// E-wallet admin fee by provider, exact percentage of amount. ovo/dana/gopay
+// are WuzzPay's own 2026-10-27 rate-card email. shopeepay's 3% is owner-set
+// (2026-12-12), not a WuzzPay quote - their rate card never covered it (only
+// the three wallets live in code at the time) and no exact figure has been
+// confirmed since; this is a deliberate estimate, not a provider-sourced
+// number like the other three. Channel itself is still disabled (see
+// BANK_OPTIONS' emoney-equivalent gate in PaymentGatewayPanel/server.ts),
+// kept here for when it's re-enabled.
 export const WALLET_FEE_PERCENT: Record<string, number> = {
   ovo: 3,
   dana: 2,
   gopay: 4,
+  shopeepay: 3,
 };
 
-// shopeepay has no WuzzPay-quoted exact rate (2026-12-12) - their
-// 2026-10-27 rate-card email only covered ovo/dana/gopay, the three wallets
-// live in code at the time. Rather than a made-up single number, shown as
-// the min-max span of the rates WuzzPay HAS actually quoted for this same
-// e-wallet channel (2-4%, i.e. dana's 2% to gopay's 4%) - same "range, not
-// exact figure" convention as VA_FEE_RANGE above for the same reason
-// (no precise number from the provider yet). Replace with an exact % the
-// moment WuzzPay confirms one for ShopeePay specifically.
-export const WALLET_FEE_RANGE: Record<string, [number, number]> = {
-  shopeepay: [2, 4],
-};
+// Range fallback for a wallet with no WALLET_FEE_PERCENT entry at all (same
+// "range, not exact figure" convention as VA_FEE_RANGE) - currently empty,
+// since every wallet in WALLET_OPTIONS now has an exact percentage above.
+export const WALLET_FEE_RANGE: Record<string, [number, number]> = {};
 
 export function getWalletFeeLabel(code: string | undefined): string | undefined {
   if (!code) return undefined;

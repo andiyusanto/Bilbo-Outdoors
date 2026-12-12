@@ -15,7 +15,7 @@ import { initPostgresPool, seedPostgresIfEmpty, readDBPostgres, writeDBPostgres,
 import { calculateRentalCost, calculateLegacyRentalCost, getAmountPaid, getRemainingBalance, getPenaltyTotal } from './src/pricing';
 import { hashPassword, verifyPassword, generateSessionToken } from './src/auth';
 import { formatDateLabel, getTodayDateString } from './src/lib/date';
-import { getBankName, getWalletName } from './src/lib/paymentChannels';
+import { getBankName, getWalletName, getVaFeeLabel, getQrisFeeLabel, getWalletFeeLabel } from './src/lib/paymentChannels';
 
 // Several outbound calls this server makes (Telegram, WuzzPay, Supabase
 // Storage/pooler) target dual-stack hosts. Node's Happy Eyeballs
@@ -482,7 +482,19 @@ async function sendTelegramPaymentNotification(order: Order): Promise<void> {
     : order.paymentMethod === 'qris' ? 'QRIS'
     : order.paymentMethod === 'emoney' ? `E-Wallet${order.paymentChannel ? ` (${getWalletName(order.paymentChannel) ?? order.paymentChannel})` : ''}`
     : order.paymentMethod ?? 'WuzzPay';
-  const text = `Pembayaran diterima!\n\nID Pesanan: ${order.id}\nNama: ${order.customerName}\nWhatsApp: ${order.customerWhatsApp}\nMetode: ${methodLabel}\nTotal: Rp ${order.totalPrice.toLocaleString('id-ID')}\n\nLink Konfirmasi: ${SITE_URL}/pesanan/${order.confirmationToken}`;
+  // Same estimated-fee labels shown to the customer in PaymentGatewayPanel
+  // (getVaFeeLabel/getQrisFeeLabel/getWalletFeeLabel) - added here so staff
+  // see it too without opening the order. Fee is borne by the customer
+  // (merchant-absorbed toggle stays off, see VA_FEE_RANGE's own comment),
+  // purely informational - never affects totalPrice/amountPaid. chargedAmount
+  // mirrors the same fallback used everywhere else this amount is read
+  // (wuzzpayChargedAmount may be unset for cash/legacy orders).
+  const chargedAmount = order.wuzzpayChargedAmount ?? order.totalPrice;
+  const feeLabel = order.paymentMethod === 'va' ? getVaFeeLabel(order.paymentChannel)
+    : order.paymentMethod === 'qris' ? getQrisFeeLabel(chargedAmount)
+    : order.paymentMethod === 'emoney' ? getWalletFeeLabel(order.paymentChannel)
+    : undefined;
+  const text = `Pembayaran diterima!\n\nID Pesanan: ${order.id}\nNama: ${order.customerName}\nWhatsApp: ${order.customerWhatsApp}\nMetode: ${methodLabel}${feeLabel ? `\nBiaya Admin (ditanggung pelanggan): ${feeLabel}` : ''}\nTotal: Rp ${order.totalPrice.toLocaleString('id-ID')}\n\nLink Konfirmasi: ${SITE_URL}/pesanan/${order.confirmationToken}`;
   await sendTelegramMessage(text);
 }
 

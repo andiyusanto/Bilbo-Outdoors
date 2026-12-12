@@ -74,20 +74,36 @@ export function getQrisFeeLabel(amount: number): string {
   return `Rp ${Math.round(amount * 0.007).toLocaleString('id-ID')} (0,7%)`;
 }
 
-// E-wallet admin fee by provider, percentage of amount (WuzzPay rate card,
-// 2026-10-27) - channel itself is still disabled (see BANK_OPTIONS'
+// E-wallet admin fee by provider, exact percentage of amount (WuzzPay rate
+// card, 2026-10-27) - channel itself is still disabled (see BANK_OPTIONS'
 // emoney-equivalent gate in PaymentGatewayPanel/server.ts), kept here for
 // when it's re-enabled.
-// shopeepay deliberately has no entry here (2026-12-12) - WuzzPay's
-// 2026-10-27 rate-card email only quoted ovo/dana/gopay (the only wallets
-// live in code at the time), never shopeepay. getWalletFeeLabel below falls
-// back to a generic "sesuai provider" label rather than showing a made-up
-// number to the customer - fill this in once WuzzPay confirms a real rate.
 export const WALLET_FEE_PERCENT: Record<string, number> = {
   ovo: 3,
   dana: 2,
   gopay: 4,
 };
+
+// shopeepay has no WuzzPay-quoted exact rate (2026-12-12) - their
+// 2026-10-27 rate-card email only covered ovo/dana/gopay, the three wallets
+// live in code at the time. Rather than a made-up single number, shown as
+// the min-max span of the rates WuzzPay HAS actually quoted for this same
+// e-wallet channel (2-4%, i.e. dana's 2% to gopay's 4%) - same "range, not
+// exact figure" convention as VA_FEE_RANGE above for the same reason
+// (no precise number from the provider yet). Replace with an exact % the
+// moment WuzzPay confirms one for ShopeePay specifically.
+export const WALLET_FEE_RANGE: Record<string, [number, number]> = {
+  shopeepay: [2, 4],
+};
+
+export function getWalletFeeLabel(code: string | undefined): string | undefined {
+  if (!code) return undefined;
+  if (WALLET_FEE_PERCENT[code] !== undefined) return `${WALLET_FEE_PERCENT[code]}%`;
+  const range = WALLET_FEE_RANGE[code];
+  if (!range) return undefined;
+  const [min, max] = range;
+  return `${min}-${max}%`;
+}
 
 export function getBankName(code: string | undefined): string | undefined {
   return BANK_OPTIONS.find(b => b.code === code)?.name;

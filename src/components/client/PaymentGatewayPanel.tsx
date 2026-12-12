@@ -4,7 +4,7 @@ import { Check, ChevronDown, Copy, Phone, Clock } from 'lucide-react';
 import { PublicOrder, PaymentChannelSettings } from '../../types';
 import { parseJsonOrThrow } from '../../lib/api';
 import { formatDateTimeLabel } from '../../lib/date';
-import { BANK_OPTIONS, WALLET_OPTIONS, getVaFeeLabel, getQrisFeeLabel, WALLET_FEE_PERCENT } from '../../lib/paymentChannels';
+import { BANK_OPTIONS, WALLET_OPTIONS, getVaFeeLabel, getQrisFeeLabel, getWalletFeeLabel } from '../../lib/paymentChannels';
 import { BANK_LOGOS, WALLET_LOGOS } from '../../lib/bankLogos';
 
 const POLL_INTERVAL_MS = 5000;
@@ -154,7 +154,7 @@ const EMONEY_STEPS = [
 function PaymentStepsFeeNote({ method, bankCode, amount }: { method: MethodTab; bankCode?: string; amount?: number }) {
   const label = method === 'va' ? getVaFeeLabel(bankCode)
     : method === 'qris' && amount !== undefined ? getQrisFeeLabel(amount)
-    : method === 'emoney' && bankCode ? (WALLET_FEE_PERCENT[bankCode] !== undefined ? `${WALLET_FEE_PERCENT[bankCode]}%` : undefined)
+    : method === 'emoney' ? getWalletFeeLabel(bankCode)
     : undefined;
   return (
     <p className="text-[11px] text-zinc-600 font-semibold normal-case leading-relaxed mt-2">

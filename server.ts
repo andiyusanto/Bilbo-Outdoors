@@ -2170,7 +2170,7 @@ app.post('/api/orders/confirm/:token/charge', asyncHandler(async (req, res) => {
   // their /v1/va/static example (014 = BCA) succeeded. Their own docs are
   // internally inconsistent here; this is what's actually correct.
   const VALID_BANK_CODES = ['014', '008', '002', '009', '022', '011', '013', '451', '147', '153', '490']; // BCA, Mandiri, BRI, BNI, CIMB, Danamon, Permata, BSI, Muamalat, Sinarmas, Bank Neo Commerce
-  const VALID_WALLET_CODES = ['ovo', 'dana', 'gopay'];
+  const VALID_WALLET_CODES = ['ovo', 'dana', 'gopay', 'shopeepay'];
   if (productId === 'va' && !VALID_BANK_CODES.includes(bankCode)) {
     return res.status(400).json({ error: 'Kode bank tidak valid.' });
   }

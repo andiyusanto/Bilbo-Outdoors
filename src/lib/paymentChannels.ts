@@ -33,6 +33,7 @@ export const WALLET_OPTIONS = [
   { code: 'ovo', name: 'OVO' },
   { code: 'dana', name: 'DANA' },
   { code: 'gopay', name: 'GoPay' },
+  { code: 'shopeepay', name: 'ShopeePay' },
 ];
 
 // VA admin-fee ranges (owner-specified, 2026-10-29, reverting the brief
@@ -77,6 +78,11 @@ export function getQrisFeeLabel(amount: number): string {
 // 2026-10-27) - channel itself is still disabled (see BANK_OPTIONS'
 // emoney-equivalent gate in PaymentGatewayPanel/server.ts), kept here for
 // when it's re-enabled.
+// shopeepay deliberately has no entry here (2026-12-12) - WuzzPay's
+// 2026-10-27 rate-card email only quoted ovo/dana/gopay (the only wallets
+// live in code at the time), never shopeepay. getWalletFeeLabel below falls
+// back to a generic "sesuai provider" label rather than showing a made-up
+// number to the customer - fill this in once WuzzPay confirms a real rate.
 export const WALLET_FEE_PERCENT: Record<string, number> = {
   ovo: 3,
   dana: 2,

@@ -18,6 +18,11 @@ import danamon from '../assets/banks/011.png';
 import ovo from '../assets/wallets/ovo.png';
 import dana from '../assets/wallets/dana.png';
 import gopay from '../assets/wallets/gopay.png';
+// Sourced from seeklogo.com (2026-12-12), not Wikipedia/Commons like the
+// marks above - ShopeePay has no Wikipedia infobox or Commons file to pull
+// from (checked). Same nominative "identify the payment method" use as
+// every other logo here, not an endorsement claim.
+import shopeepay from '../assets/wallets/shopeepay.png';
 
 export const BANK_LOGOS: Record<string, string> = {
   '002': bri,
@@ -37,4 +42,5 @@ export const WALLET_LOGOS: Record<string, string> = {
   ovo,
   dana,
   gopay,
+  shopeepay,
 };

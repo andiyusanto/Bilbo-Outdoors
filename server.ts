@@ -1589,8 +1589,12 @@ app.get('/api/orders/active', authenticateUser, asyncHandler(async (req, res) =>
 // the one place in the app that actually needs it.
 app.get('/api/orders/:id', authenticateUser, asyncHandler(async (req, res) => {
   const { id } = req.params;
-  const orders = await readOrders();
-  const order = orders.find((o: Order) => o.id === id);
+  // readOrderById, not readOrders - this fires every time staff open an
+  // order's detail panel (OrderDetailPanel), which can be dozens of times
+  // in a single admin session. Pure read, no writeOrders() afterward, so
+  // none of the narrow-reader pruning hazard applies - same reasoning as
+  // every other readOrderById call site.
+  const order = await readOrderById(id);
   if (!order) {
     return res.status(404).json({ error: 'Order not found.' });
   }
@@ -2214,8 +2218,11 @@ app.post('/api/orders/confirm/:token/charge', asyncHandler(async (req, res) => {
   // the SAME channel+bank is caught by WuzzPay itself (409 in-flight), not
   // by this check.
   const precheck = await withDbLock(async () => {
-    const orders = await readOrders();
-    const order = orders.find((o: Order) => o.confirmationToken && o.confirmationToken === token);
+    // readOrderByToken, not readOrders - this is a pure validation read (no
+    // writeOrders() in this block, the actual mutation happens later at its
+    // own full read+write), hit on every "pilih metode bayar" click by every
+    // customer checking out.
+    const order = await readOrderByToken(token);
     if (!order) return { kind: 'not-found' as const };
     // Only a still-Pending order can be charged - not Expired. Allowing a
     // fresh charge into an expired order could let a customer pay for stock

@@ -145,18 +145,30 @@ export function useAdminData({ isLoggedIn, token, role, onUnauthorized }: UseAdm
   };
 
   // Fetches everything the admin panel needs in one shot (login, manual
-  // "Refresh Data"). Each entity above is independent of the others, so they
-  // run concurrently rather than as a sequential waterfall - awaiting them
-  // one at a time was turning N cheap requests into N stacked latencies
-  // (measured ~37s total in production for a login that should take a few
-  // seconds). Every fetch* function already catches and logs its own errors
-  // (including calling onUnauthorized on a 401), so there's nothing left for
-  // this function to catch - it just waits for all of them and clears the
-  // loading flag.
-  const fetchAdminData = async () => {
+  // "Refresh Data", and the 15-min background poll below). Each entity above
+  // is independent of the others, so they run concurrently rather than as a
+  // sequential waterfall - awaiting them one at a time was turning N cheap
+  // requests into N stacked latencies (measured ~37s total in production for
+  // a login that should take a few seconds). Every fetch* function already
+  // catches and logs its own errors (including calling onUnauthorized on a
+  // 401), so there's nothing left for this function to catch - it just waits
+  // for all of them and clears the loading flag.
+  //
+  // `fullOrders` (default true) picks fetchOrders vs fetchActiveOrders for
+  // the orders slice (2026-12-12) - login and manual "Refresh Data" need the
+  // real full history (first load, or the admin explicitly asking to
+  // reconcile everything). The 15-min background poll below passes false:
+  // with 470 production orders and 99% of them already terminal (checked
+  // 2026-12-14), re-downloading all of them every 15 minutes per open admin
+  // tab was pure egress waste - the 60s poll already keeps the handful of
+  // active orders fresh in real time, and a terminal order's fields don't
+  // change on their own, so there's nothing for a periodic full reconcile to
+  // actually catch there. fetchActiveOrders' own merge-by-id (never replace)
+  // behavior is exactly what keeps this safe.
+  const fetchAdminData = async ({ fullOrders = true }: { fullOrders?: boolean } = {}) => {
     setIsLoading(true);
     await Promise.all([
-      fetchOrders(),
+      fullOrders ? fetchOrders() : fetchActiveOrders(),
       fetchProducts(),
       fetchJobPriceList(),
       fetchJobEntries(),
@@ -200,7 +212,7 @@ export function useAdminData({ isLoggedIn, token, role, onUnauthorized }: UseAdm
   const FULL_DATA_POLL_INTERVAL_MS = 15 * 60 * 1000;
   useEffect(() => {
     if (!isLoggedIn || !token) return;
-    const interval = setInterval(fetchAdminData, FULL_DATA_POLL_INTERVAL_MS);
+    const interval = setInterval(() => fetchAdminData({ fullOrders: false }), FULL_DATA_POLL_INTERVAL_MS);
     return () => clearInterval(interval);
   }, [isLoggedIn, token]);
 

@@ -213,14 +213,14 @@ export function useAdminData({ isLoggedIn, token, role, onUnauthorized }: UseAdm
   // non-blocking, just a brief spin of the refresh icon, same as clicking
   // the button manually.
   //
-  // Widened from 15 to 30 minutes (2026-12-14) - checked production:
+  // Widened from 15 to 20 minutes (2026-12-14) - checked production:
   // products/job_price_list/job_entries/settings/users total only ~600KB on
   // disk combined, so this was never a large single cost, but it's
   // unconditional waste on every tick regardless of whether anything
-  // actually changed, stacking with every open admin tab. Halving the tick
-  // rate halves that waste for a staleness window that's still well within
-  // a normal workday.
-  const FULL_DATA_POLL_INTERVAL_MS = 30 * 60 * 1000;
+  // actually changed, stacking with every open admin tab. 20 trades a
+  // smaller egress cut than 30 would give for a shorter cross-tab staleness
+  // window - owner's choice after comparing 15/20/30.
+  const FULL_DATA_POLL_INTERVAL_MS = 20 * 60 * 1000;
   useEffect(() => {
     if (!isLoggedIn || !token) return;
     const interval = setInterval(() => fetchAdminData({ fullOrders: false }), FULL_DATA_POLL_INTERVAL_MS);

@@ -205,11 +205,22 @@ export function useAdminData({ isLoggedIn, token, role, onUnauthorized }: UseAdm
   // faster poll above) so a long-open admin session doesn't drift from
   // changes made elsewhere (another staff member editing a product, price
   // list, etc.) without anyone noticing or remembering to click "Refresh
-  // Data". 15 minutes is deliberately much slower than the orders poll -
-  // this data changes far less often, and calling fetchAdminData() (not
-  // withLoading(fetchAdminData)) keeps this non-blocking, just a brief spin
-  // of the refresh icon, same as clicking the button manually.
-  const FULL_DATA_POLL_INTERVAL_MS = 15 * 60 * 1000;
+  // Data". Much slower than the orders poll - this data changes far less
+  // often (own-tab writes already patch local state directly from the
+  // write's own response, see the mutation hooks; this poll only exists to
+  // catch a DIFFERENT tab's change, rare with this few staff accounts), and
+  // calling fetchAdminData() (not withLoading(fetchAdminData)) keeps this
+  // non-blocking, just a brief spin of the refresh icon, same as clicking
+  // the button manually.
+  //
+  // Widened from 15 to 30 minutes (2026-12-14) - checked production:
+  // products/job_price_list/job_entries/settings/users total only ~600KB on
+  // disk combined, so this was never a large single cost, but it's
+  // unconditional waste on every tick regardless of whether anything
+  // actually changed, stacking with every open admin tab. Halving the tick
+  // rate halves that waste for a staleness window that's still well within
+  // a normal workday.
+  const FULL_DATA_POLL_INTERVAL_MS = 30 * 60 * 1000;
   useEffect(() => {
     if (!isLoggedIn || !token) return;
     const interval = setInterval(() => fetchAdminData({ fullOrders: false }), FULL_DATA_POLL_INTERVAL_MS);

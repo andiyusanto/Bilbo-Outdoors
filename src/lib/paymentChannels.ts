@@ -65,11 +65,14 @@ export function getVaFeeLabel(bankCode: string | undefined): string | undefined 
   return `Rp ${min.toLocaleString('id-ID')} - Rp ${max.toLocaleString('id-ID')}`;
 }
 
-// QRIS admin fee is tiered by amount, not flat (WuzzPay rate card,
-// 2026-10-27): Rp 500 flat for a transaction <= Rp 100.000, 0.7% of the
-// amount above that. Returns a human-readable label, not a raw number,
-// since the 0.7% tier is computed from the actual charge amount.
+// QRIS admin fee is tiered by amount, not flat - updated to a 3-tier MDR
+// reference (owner-provided, 2026-12-17, supersedes the old 2-tier WuzzPay
+// 2026-10-27 rate card): free under Rp 10.000, Rp 500 flat from Rp 10.000 to
+// Rp 100.000 inclusive, 0.7% of the amount above Rp 100.000. Returns a
+// human-readable label, not a raw number, since the top tier is computed
+// from the actual charge amount.
 export function getQrisFeeLabel(amount: number): string {
+  if (amount < 10000) return 'Gratis';
   if (amount <= 100000) return 'Rp 500';
   return `Rp ${Math.round(amount * 0.007).toLocaleString('id-ID')} (0,7%)`;
 }
